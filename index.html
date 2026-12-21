@@ -194,7 +194,7 @@ a{color:#7fe9ff}
     <div class="card">
       <div class="sub">Rejoue la stratégie sur les dernières bougies du marché choisi : chaque signal est suivi jusqu'au TP, au SL ou à la durée max.</div>
       <button class="go" id="histGo" style="margin-top:12px">Tester sur l'historique</button>
-      <button class="go" id="cmpGo" style="margin-top:10px;background:linear-gradient(100deg,#8a5bff,#00d4ff)">Comparer les durées</button>
+      <button class="go" id="cmpGo" style="margin-top:10px;background:linear-gradient(100deg,#8a5bff,#00d4ff)">Comparer les durées (1 min à 1 h)</button>
       <div class="sub" style="margin-top:8px">Pour le marché et la durée choisis dans l'onglet Signal.</div>
     </div>
     <div id="cmp"></div>
@@ -308,7 +308,8 @@ const MARKETS = [
 const DEFAULT_ON = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'BNBUSDT', 'XAU/USD', 'EUR/USD', 'GBP/USD', 'USD/CHF', 'EUR/GBP', 'NAS100', 'US30', 'OIL'];
 // Coût moyen d'un trade aller-retour (frais + écart achat/vente), en % du prix
 const COST = {Crypto: 0.05, 'Métaux': 0.01, Forex: 0.01, Indices: 0.02, 'Pétrole': 0.04};
-const TFS = [1, 3, 5, 15, 30];
+const TFS = [1, 3, 5, 15, 30, 60];
+const tfL = t => t >= 60 ? (t / 60) + ' h' : t + ' min';
 
 function ema(a, p) {
   const out = new Array(a.length).fill(null), k = 2 / (p + 1);
@@ -509,7 +510,7 @@ async function fetchBn(sym, tf) {
   let lastErr;
   for (const h of hosts) {
     try {
-      const r = await fetch(`${h}/api/v3/klines?symbol=${sym}&interval=${tf}m&limit=1000`);
+      const r = await fetch(`${h}/api/v3/klines?symbol=${sym}&interval=${tf >= 60 ? (tf / 60) + 'h' : tf + 'm'}&limit=1000`);
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
       if (!Array.isArray(j) || !j.length) throw new Error('vide');
@@ -533,7 +534,7 @@ async function fetchTd(sym, tf) {
   if (wait > 0) await sleep(wait);
   tdLast = Date.now();
   const native = tf !== 3;
-  const interval = native ? tf + 'min' : '1min';
+  const interval = !native ? '1min' : tf >= 60 ? (tf / 60) + 'h' : tf + 'min';
   const size = native ? 1000 : 3000;
   const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(sym)}&interval=${interval}&outputsize=${size}&timezone=UTC&apikey=${encodeURIComponent(key)}`;
   const r = await fetch(url);
@@ -581,7 +582,7 @@ function fillMarkets() {
 }
 function fillTfs() {
   for (const id of ['tfs', 'tfs2'])
-    $(id).innerHTML = TFS.map(t => `<button class="chip${t === tf ? ' on' : ''}" data-tf="${t}">${t} min</button>`).join('');
+    $(id).innerHTML = TFS.map(t => `<button class="chip${t === tf ? ' on' : ''}" data-tf="${t}">${tfL(t)}</button>`).join('');
 }
 const READS = [
   ['trend', '↗', 'Tendance', '#00d4ff'], ['htf', '⇈', 'Tendance sup.', '#8a5bff'], ['ma', '∿', 'MA 50/200', '#ff4fd8'], ['mom', 'ϟ', 'Momentum', '#ffb347'],
@@ -698,7 +699,7 @@ async function runScan() {
   $('scanList').innerHTML = '';
   for (let n = 0; n < list.length; n++) {
     const m = list[n];
-    $('scanInfo').textContent = `Analyse ${n + 1} sur ${list.length} en ${stf} min · ${m.name}` + (m.src === 'td' ? ' (forfait gratuit : 8 s entre chaque)' : '');
+    $('scanInfo').textContent = `Analyse ${n + 1} sur ${list.length} en ${tfL(stf)} · ${m.name}` + (m.src === 'td' ? ' (forfait gratuit : 8 s entre chaque)' : '');
     try {
       const {P, rd, last} = await analyse(m, stf);
       const bt = backtest(P, last);
@@ -706,7 +707,7 @@ async function runScan() {
     } catch (e) { rows.push({m, err: e.message}); }
     renderScan(rows);
   }
-  $('scanInfo').textContent = `Terminé · ${list.length} marchés en ${stf} min · ${new Date().toLocaleTimeString('fr-CA', {hour: '2-digit', minute: '2-digit'})}`;
+  $('scanInfo').textContent = `Terminé · ${list.length} marchés en ${tfL(stf)} · ${new Date().toLocaleTimeString('fr-CA', {hour: '2-digit', minute: '2-digit'})}`;
   busy = false; $('scanGo').disabled = false;
 }
 function renderScan(rows) {
@@ -728,7 +729,7 @@ async function runHist() {
   const m = mk(cur), htf = tf;
   showErr('histErr', '');
   $('cmp').innerHTML = '';
-  $('histStats').innerHTML = `<div class="stat" style="grid-column:1/-1"><span class="sub">Chargement de ${esc(m.name)} en ${htf} min…</span></div>`;
+  $('histStats').innerHTML = `<div class="stat" style="grid-column:1/-1"><span class="sub">Chargement de ${esc(m.name)} en ${tfL(htf)}…</span></div>`;
   $('histList').innerHTML = '';
   try {
     const {P, last} = await analyse(m, htf);
@@ -741,7 +742,7 @@ async function runHist() {
       ['Facteur de profit', Number.isFinite(bt.pf) ? bt.pf.toFixed(2) : '—', bt.pf >= 1 ? 'var(--up)' : 'var(--dn)']
     ];
     $('histStats').innerHTML = st.map(([k, v, c]) => `<div class="stat"><span class="sub">${k}</span><b${c ? ` style="color:${c}"` : ''}>${esc(v)}</b></div>`).join('') +
-      `<div class="stat" style="grid-column:1/-1"><span class="sub">${esc(m.name + via(m))} · bougies de ${htf} min · environ ${span.toFixed(0)} h d'historique. 1 R = la perte si le stop loss est touché. ${costNote(m)}</span></div>`;
+      `<div class="stat" style="grid-column:1/-1"><span class="sub">${esc(m.name + via(m))} · bougies de ${tfL(htf)} · environ ${span.toFixed(0)} h d'historique. 1 R = la perte si le stop loss est touché. ${costNote(m)}</span></div>`;
     $('histList').innerHTML = bt.trades.slice(-25).reverse().map(t => {
       const d = new Date(t.t);
       const when = d.toLocaleDateString('fr-CA', {day: '2-digit', month: '2-digit'}) + ' ' + d.toLocaleTimeString('fr-CA', {hour: '2-digit', minute: '2-digit'});
@@ -765,7 +766,7 @@ async function runCompare() {
   showErr('histErr', '');
   $('histStats').innerHTML = ''; $('histList').innerHTML = '';
   for (const t of TFS) {
-    $('cmp').innerHTML = `<div class="card"><div class="sub">Test de ${esc(m.name)} en ${t} min…${m.src === 'td' ? ' (8 s entre chaque, forfait gratuit)' : ''}</div></div>` + renderCmp(m, rows);
+    $('cmp').innerHTML = `<div class="card"><div class="sub">Test de ${esc(m.name)} en ${tfL(t)}…${m.src === 'td' ? ' (8 s entre chaque, forfait gratuit)' : ''}</div></div>` + renderCmp(m, rows);
     try { const {P, last} = await analyse(m, t); rows.push({t, bt: backtest(P, last), span: (P.bars[last].t - P.bars[210].t) / 3600000}); }
     catch (e) { rows.push({t, err: e.message}); }
   }
@@ -778,15 +779,15 @@ function renderCmp(m, rows, done) {
   const best = ok.length ? ok.reduce((a, b) => b.bt.totalR > a.bt.totalR ? b : a) : null;
   const span = h => h >= 48 ? Math.round(h / 24) + ' jours' : Math.round(h) + ' h';
   const list = rows.map(r => {
-    if (r.err) return `<div class="it"><div><div class="l">${r.t} min</div><div class="sub">${esc(r.err)}</div></div><span class="tag neu">—</span></div>`;
+    if (r.err) return `<div class="it"><div><div class="l">${tfL(r.t)}</div><div class="sub">${esc(r.err)}</div></div><span class="tag neu">—</span></div>`;
     const b = r.bt, wr = Math.round(b.winRate * 100), isBest = best && best.t === r.t && b.totalR > 0;
-    return `<div class="it"${isBest ? ' style="box-shadow:0 0 0 2px #2bffa0 inset"' : ''}><div style="flex:1"><div class="l">${r.t} min ${isBest ? '<span class="tag up" style="margin-left:6px">Meilleure</span>' : ''}</div>
+    return `<div class="it"${isBest ? ' style="box-shadow:0 0 0 2px #2bffa0 inset"' : ''}><div style="flex:1"><div class="l">${tfL(r.t)} ${isBest ? '<span class="tag up" style="margin-left:6px">Meilleure</span>' : ''}</div>
       <div class="sub">${b.n} trades · ${wr} % gagnants · facteur ${Number.isFinite(b.pf) ? b.pf.toFixed(2) : '—'} · ${span(r.span)} testées</div>
       <div class="bar"><i style="width:${wr}%;background:${b.totalR >= 0 ? 'linear-gradient(90deg,#2bffa0,#00d4ff)' : 'linear-gradient(90deg,#ff3d77,#ff9a3c)'}"></i></div></div>
       <span class="tag ${b.totalR >= 0 ? 'up' : 'dn'}">${b.totalR >= 0 ? '+' : ''}${b.totalR.toFixed(1)} R</span></div>`;
   }).join('');
   const verdict = !done ? '' : best && best.bt.totalR > 0
-    ? `<div class="sub" style="margin-top:8px">Meilleure durée sur cette période : <b>${best.t} min</b>. Moins de 30 trades, c'est encore peu : reteste dans quelques jours pour confirmer.</div>`
+    ? `<div class="sub" style="margin-top:8px">Meilleure durée sur cette période : <b>${tfL(best.t)}</b>. Moins de 30 trades, c'est encore peu : reteste dans quelques jours pour confirmer.</div>`
     : `<div class="sub" style="margin-top:8px">Aucune durée n'est gagnante sur cette période pour ce marché avec tes réglages : mieux vaut ne pas le trader avec cette stratégie.</div>`;
   return `<div class="card"><h2>${esc(m.name + via(m))} : comparaison des durées</h2><div class="sub">${costNote(m)}</div>${verdict}</div><div class="list">${list}</div>`;
 }
@@ -889,6 +890,8 @@ function matchMarket(str) {
   return null;
 }
 function tfFrom(str) {
+  const h = String(str || '').toLowerCase().match(/^\s*1\s*h/);
+  if (h) return 60;
   const x = String(str || '').toLowerCase().match(/(\d+)\s*(m|min)\b/);
   return x && TFS.includes(+x[1]) ? +x[1] : null;
 }
@@ -931,7 +934,7 @@ async function runPhoto() {
         const agree = rd.dir === dir;
         const v = rd.dir > 0 ? 'BUY ▲' : rd.dir < 0 ? 'SELL ▼' : 'ATTENDRE';
         conf = `<div class="card"><h2>Vérification avec les vrais prix</h2>
-          <div>${esc(m.name)} en ${ptf} min · prix ${esc(fmt(live))}</div>
+          <div>${esc(m.name)} en ${tfL(ptf)} · prix ${esc(fmt(live))}</div>
           <div style="margin-top:6px">Le bot dit <b>${v}</b> (score ${rd.score}/6) :
           <b class="${agree ? 'ok' : 'ko'}">${agree ? (dir === 0 ? 'd\'accord, mieux vaut attendre' : 'les deux sont d\'accord ✓') : 'pas d\'accord ✕ (prudence)'}</b></div>
           ${typeof a.prix_actuel === 'number' && Math.abs(a.prix_actuel - live) / live > 0.01 ? '<div class="sub" style="margin-top:6px">Le prix lu sur la photo est loin du prix actuel : la capture est peut-être ancienne ou vient d\'un autre courtier.</div>' : ''}</div>`;
