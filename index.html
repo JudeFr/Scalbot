@@ -194,11 +194,14 @@ a{color:#7fe9ff}
     <div class="card">
       <div class="sub">Rejoue la stratégie sur les dernières bougies du marché choisi : chaque signal est suivi jusqu'au TP, au SL ou à la durée max.</div>
       <button class="go" id="histGo" style="margin-top:12px">Tester sur l'historique</button>
+      <button class="go" id="cmpGo" style="margin-top:10px;background:linear-gradient(100deg,#8a5bff,#00d4ff)">Comparer les durées</button>
+      <div class="sub" style="margin-top:8px">Pour le marché et la durée choisis dans l'onglet Signal.</div>
     </div>
+    <div id="cmp"></div>
     <div id="histErr"></div>
     <div class="stats" id="histStats"></div>
     <div class="list" id="histList"></div>
-    <p class="note">Résultats sans frais ni écart achat/vente. En vrai, ils seront un peu moins bons.</p>
+    <p class="note">Les résultats passés ne garantissent pas les résultats futurs. Teste sur plusieurs jours avant de mettre de l'argent réel.</p>
   </section>
 
   <!-- ═════════ RÉGLAGES ═════════ -->
@@ -228,6 +231,10 @@ a{color:#7fe9ff}
       <input id="hold" type="number" min="1" step="1">
       <label for="volMin">Volatilité minimum (ATR / moyenne)</label>
       <input id="volMin" type="number" min="0" step="0.1">
+    </div>
+    <div class="card sw">
+      <div><b>Inclure frais et écart dans l'historique</b><div class="sub">Crypto ≈ 0,05 % (plus sur Binance avec les frais), pétrole ≈ 0,04 %, indices ≈ 0,02 %, or et forex ≈ 0,01 % du prix par trade</div></div>
+      <button class="tg" id="costs" aria-label="Inclure les frais"></button>
     </div>
     <div class="card">
       <h2>Sessions</h2>
@@ -282,7 +289,6 @@ const MARKETS = [
   {id:'XRPUSDT', name:'XRP/USD', src:'bn', g:'Crypto', ss:'all'},
   {id:'BNBUSDT', name:'BNB/USD', src:'bn', g:'Crypto', ss:'all'},
   {id:'XAU/USD', name:'Or (XAU/USD)', src:'td', g:'Métaux', ss:'eu'},
-  {id:'XAG/USD', name:'Argent (XAG/USD)', src:'td', g:'Métaux', ss:'eu'},
   {id:'EUR/USD', name:'EUR/USD', src:'td', g:'Forex', ss:'eu'},
   {id:'GBP/USD', name:'GBP/USD', src:'td', g:'Forex', ss:'eu'},
   {id:'USD/JPY', name:'USD/JPY', src:'td', g:'Forex', ss:'asia'},
@@ -292,8 +298,16 @@ const MARKETS = [
   {id:'EUR/GBP', name:'EUR/GBP', src:'td', g:'Forex', ss:'eu'},
   {id:'NZD/USD', name:'NZD/USD', src:'td', g:'Forex', ss:'asia'},
   {id:'EUR/JPY', name:'EUR/JPY', src:'td', g:'Forex', ss:'asia'},
-  {id:'AUD/JPY', name:'AUD/JPY', src:'td', g:'Forex', ss:'asia'}
+  {id:'AUD/JPY', name:'AUD/JPY', src:'td', g:'Forex', ss:'asia'},
+  // syms : symboles essayés dans l'ordre. Si l'indice n'est pas dans le forfait gratuit, on prend l'ETF qui le suit (QQQ, DIA, USO)
+  {id:'NAS100', name:'NAS100 (Nasdaq 100)', src:'td', g:'Indices', ss:'ny', syms:['NDX', 'QQQ']},
+  {id:'US30', name:'US30 (Dow Jones)', src:'td', g:'Indices', ss:'ny', syms:['DJI', 'DIA']},
+  {id:'OIL', name:'Pétrole (WTI)', src:'td', g:'Pétrole', ss:'eu', syms:['WTI/USD', 'USO']}
 ];
+// Marchés actifs par défaut : ceux qui ont donné les meilleurs premiers résultats + les nouveaux
+const DEFAULT_ON = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'BNBUSDT', 'XAU/USD', 'EUR/USD', 'GBP/USD', 'USD/CHF', 'EUR/GBP', 'NAS100', 'US30', 'OIL'];
+// Coût moyen d'un trade aller-retour (frais + écart achat/vente), en % du prix
+const COST = {Crypto: 0.05, 'Métaux': 0.01, Forex: 0.01, Indices: 0.02, 'Pétrole': 0.04};
 const TFS = [1, 3, 5, 15, 30];
 
 function ema(a, p) {
@@ -361,6 +375,7 @@ function allowedSessions(m, s) {
   if (s.sessMode === 'off') return {asia: true, london: true, ny: true, off: true};
   if (s.sessMode === 'manuel') return {asia: s.sA, london: s.sL, ny: s.sN, off: false};
   const ss = m ? m.ss : 'eu';
+  if (ss === 'ny') return {asia: false, london: false, ny: true, off: false};
   return ss === 'all' ? {asia: true, london: true, ny: true, off: true}
        : ss === 'asia' ? {asia: true, london: true, ny: true, off: false}
        : {asia: false, london: true, ny: true, off: false};
@@ -387,7 +402,7 @@ function prepare(bars, tf, s, m) {
     if (gi < 0 || he[gi] === null) return 0;
     return hb[gi].c > he[gi] ? 1 : hb[gi].c < he[gi] ? -1 : 0;
   });
-  return {bars, tf, c, e20, s50, s200, r, hist, a, aAvg, htf, htfMin, s, hasVol, vol, volAvg, allowed};
+  return {bars, tf, c, e20, s50, s200, r, hist, a, aAvg, htf, htfMin, s, hasVol, vol, volAvg, allowed, m};
 }
 
 // Heures UTC : Asie 0 h–8 h, Londres 7 h–16 h, New York 12 h–21 h
@@ -430,6 +445,7 @@ function readAt(P, i) {
 // Rejoue la stratégie : un trade à la fois
 function backtest(P, lastClosed) {
   const {bars, s} = P, trades = [];
+  const costPct = s.costs && P.m ? (COST[P.m.g] || 0) : 0;
   let prev = 0;
   for (let i = 210; i <= lastClosed; i++) {
     const rd = readAt(P, i);
@@ -453,6 +469,7 @@ function backtest(P, lastClosed) {
       outcome = 'Temps';
       R = d * (bars[exitI].c - entry) / risk;
     }
+    R -= costPct / 100 * entry / risk;   // frais + écart
     trades.push({t: bars[i].t, d, entry, R, outcome, bars: exitI - i});
     i = exitI; prev = 0;
   }
@@ -470,11 +487,14 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('scalpbot.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('scalpbot.' + k, JSON.stringify(v)); } catch (e) {} }
 };
-const DEF = {minScore: 4, slM: 1.5, tpM: 2, hold: 15, volMin: 0.8, srLen: 50, sessMode: 'auto', sA: false, sL: true, sN: true, volF: true, volX: 1.0};
+const DEF = {minScore: 4, slM: 1.5, tpM: 2, hold: 15, volMin: 0.8, srLen: 50, sessMode: 'auto', sA: false, sL: true, sN: true, volF: true, volX: 1.0, costs: true};
 let S = Object.assign({}, DEF, store.get('settings', {}));
 let key = store.get('tdkey', '');
 let gemKey = store.get('gemkey', ''), gemModel = store.get('gemmodel', '');
-let enabled = store.get('markets', MARKETS.map(m => m.id));
+let enabled = store.get('markets', DEFAULT_ON);
+if (store.get('mkver', 1) < 2) { enabled = DEFAULT_ON.slice(); store.set('markets', enabled); store.set('mkver', 2); }
+enabled = enabled.filter(id => MARKETS.some(m => m.id === id));
+if (!enabled.length) enabled = DEFAULT_ON.slice();
 let cur = store.get('cur', 'BTCUSDT');
 let tf = store.get('tf', 1);
 let busy = false, lastSig = 0, autoOn = false, autoTimer = null, audio = null;
@@ -498,8 +518,17 @@ async function fetchBn(sym, tf) {
   }
   throw new Error('Prix crypto indisponibles (' + (lastErr ? lastErr.message : '') + ')');
 }
+async function fetchTdM(m, tf) {
+  const list = m.syms || [m.id];
+  let lastErr;
+  for (const sym of list) {
+    try { const b = await fetchTd(sym, tf); m.used = sym; return b; }
+    catch (e) { lastErr = e; if (!/plan|upgrad|not found|invalid|symbol/i.test(e.message)) throw e; }
+  }
+  throw new Error(m.name + ' n\'est pas disponible avec le forfait gratuit de Twelve Data. ' + (lastErr ? '(' + lastErr.message + ')' : ''));
+}
 async function fetchTd(sym, tf) {
-  if (!key) throw new Error('Ajoute ta clé Twelve Data dans Réglages pour l\'or et le forex.');
+  if (!key) throw new Error('Ajoute ta clé Twelve Data dans Réglages pour l\'or, le forex, les indices et le pétrole.');
   const wait = 8000 - (Date.now() - tdLast);   // forfait gratuit : 8 requêtes par minute
   if (wait > 0) await sleep(wait);
   tdLast = Date.now();
@@ -510,7 +539,11 @@ async function fetchTd(sym, tf) {
   const r = await fetch(url);
   const j = await r.json();
   if (j.status === 'error' || !j.values) throw new Error('Twelve Data : ' + (j.message || 'erreur'));
-  let bars = j.values.map(v => ({t: Date.parse(v.datetime.replace(' ', 'T') + 'Z'), o: +v.open, h: +v.high, l: +v.low, c: +v.close}))
+  let bars = j.values.map(v => {
+      const b = {t: Date.parse(v.datetime.replace(' ', 'T') + 'Z'), o: +v.open, h: +v.high, l: +v.low, c: +v.close};
+      if (v.volume !== undefined && v.volume !== null && v.volume !== '') b.v = +v.volume;
+      return b;
+    })
     .sort((a, b) => a.t - b.t);
   if (!native) bars = aggregate(bars, 3);
   return bars;
@@ -518,7 +551,7 @@ async function fetchTd(sym, tf) {
 async function getBars(m, tf) {
   const ck = m.id + '|' + tf, hit = cache.get(ck);
   if (hit && Date.now() - hit.at < 25000) return hit.bars;
-  const bars = m.src === 'bn' ? await fetchBn(m.id, tf) : await fetchTd(m.id, tf);
+  const bars = m.src === 'bn' ? await fetchBn(m.id, tf) : await fetchTdM(m, tf);
   cache.set(ck, {at: Date.now(), bars});
   return bars;
 }
@@ -536,6 +569,7 @@ const dec = p => p >= 1000 ? 2 : p >= 100 ? 3 : p >= 1 ? 5 : 6;
 const fmt = (v, ref) => Number.isFinite(v) ? v.toFixed(dec(ref ?? v)) : '—';
 const tfLabel = m => m >= 60 ? (m / 60) + ' h' : m + ' min';
 const mk = id => MARKETS.find(m => m.id === id) || MARKETS[0];
+const via = m => m.used && m.syms && m.used !== m.syms[0] ? ' (via ' + m.used + ')' : '';
 
 // ── Interface : sélecteurs ──
 function fillMarkets() {
@@ -601,7 +635,7 @@ async function runSignal(silent) {
     const {rd, live} = await analyse(m, tf);
     if (!rd) throw new Error('Pas assez de données.');
     const vals = readingValues(rd, live);
-    $('price').textContent = m.name + ' · ' + fmt(live);
+    $('price').textContent = m.name + via(m) + ' · ' + fmt(live);
     if (!silent) {
       for (let n = 0; n < READS.length; n++) {
         const id = READS[n][0];
@@ -658,20 +692,21 @@ function scheduleAuto() {
 async function runScan() {
   if (busy) return;
   busy = true; $('scanGo').disabled = true;
+  const stf = tf;   // durée bloquée pendant tout le scan
   const list = MARKETS.filter(m => enabled.includes(m.id));
   const rows = [];
   $('scanList').innerHTML = '';
   for (let n = 0; n < list.length; n++) {
     const m = list[n];
-    $('scanInfo').textContent = `Analyse ${n + 1} sur ${list.length} · ${m.name}` + (m.src === 'td' ? ' (forfait gratuit : 8 s entre chaque)' : '');
+    $('scanInfo').textContent = `Analyse ${n + 1} sur ${list.length} en ${stf} min · ${m.name}` + (m.src === 'td' ? ' (forfait gratuit : 8 s entre chaque)' : '');
     try {
-      const {P, rd, last} = await analyse(m, tf);
+      const {P, rd, last} = await analyse(m, stf);
       const bt = backtest(P, last);
       rows.push({m, rd, bt});
     } catch (e) { rows.push({m, err: e.message}); }
     renderScan(rows);
   }
-  $('scanInfo').textContent = `Terminé · ${list.length} marchés en ${tf} min · ${new Date().toLocaleTimeString('fr-CA', {hour: '2-digit', minute: '2-digit'})}`;
+  $('scanInfo').textContent = `Terminé · ${list.length} marchés en ${stf} min · ${new Date().toLocaleTimeString('fr-CA', {hour: '2-digit', minute: '2-digit'})}`;
   busy = false; $('scanGo').disabled = false;
 }
 function renderScan(rows) {
@@ -680,7 +715,7 @@ function renderScan(rows) {
     if (err) return `<div class="it"><div><div class="l">${esc(m.name)}</div><div class="sub">${esc(err)}</div></div><span class="tag neu">—</span></div>`;
     const tag = rd.dir > 0 ? '<span class="tag up">BUY</span>' : rd.dir < 0 ? '<span class="tag dn">SELL</span>' : '<span class="tag neu">ATTENDRE</span>';
     const wr = Math.round(bt.winRate * 100);
-    return `<div class="it" data-m="${esc(m.id)}"><div style="flex:1"><div class="l">${esc(m.name)} <span class="sub">score ${rd.score}/6</span></div>
+    return `<div class="it" data-m="${esc(m.id)}"><div style="flex:1"><div class="l">${esc(m.name + via(m))} <span class="sub">score ${rd.score}/6</span></div>
       <div class="sub">Historique : ${bt.n} trades · ${wr} % gagnants · ${bt.totalR >= 0 ? '+' : ''}${bt.totalR.toFixed(1)} R</div>
       <div class="bar"><i style="width:${wr}%;background:${wr >= 50 ? 'linear-gradient(90deg,#2bffa0,#00d4ff)' : 'linear-gradient(90deg,#ff3d77,#ff9a3c)'}"></i></div></div>${tag}</div>`;
   }).join('');
@@ -690,12 +725,13 @@ function renderScan(rows) {
 async function runHist() {
   if (busy) return;
   busy = true; $('histGo').disabled = true;
-  const m = mk(cur);
+  const m = mk(cur), htf = tf;
   showErr('histErr', '');
-  $('histStats').innerHTML = `<div class="stat" style="grid-column:1/-1"><span class="sub">Chargement de ${esc(m.name)} en ${tf} min…</span></div>`;
+  $('cmp').innerHTML = '';
+  $('histStats').innerHTML = `<div class="stat" style="grid-column:1/-1"><span class="sub">Chargement de ${esc(m.name)} en ${htf} min…</span></div>`;
   $('histList').innerHTML = '';
   try {
-    const {P, last} = await analyse(m, tf);
+    const {P, last} = await analyse(m, htf);
     const bt = backtest(P, last);
     const span = (P.bars[last].t - P.bars[210].t) / 3600000;
     const st = [
@@ -705,7 +741,7 @@ async function runHist() {
       ['Facteur de profit', Number.isFinite(bt.pf) ? bt.pf.toFixed(2) : '—', bt.pf >= 1 ? 'var(--up)' : 'var(--dn)']
     ];
     $('histStats').innerHTML = st.map(([k, v, c]) => `<div class="stat"><span class="sub">${k}</span><b${c ? ` style="color:${c}"` : ''}>${esc(v)}</b></div>`).join('') +
-      `<div class="stat" style="grid-column:1/-1"><span class="sub">${esc(m.name)} · bougies de ${tf} min · environ ${span.toFixed(0)} h d'historique. 1 R = la perte si le stop loss est touché.</span></div>`;
+      `<div class="stat" style="grid-column:1/-1"><span class="sub">${esc(m.name + via(m))} · bougies de ${htf} min · environ ${span.toFixed(0)} h d'historique. 1 R = la perte si le stop loss est touché. ${costNote(m)}</span></div>`;
     $('histList').innerHTML = bt.trades.slice(-25).reverse().map(t => {
       const d = new Date(t.t);
       const when = d.toLocaleDateString('fr-CA', {day: '2-digit', month: '2-digit'}) + ' ' + d.toLocaleTimeString('fr-CA', {hour: '2-digit', minute: '2-digit'});
@@ -719,12 +755,47 @@ async function runHist() {
 }
 
 // ── Réglages ──
+function costNote(m) {
+  return S.costs ? `Frais et écart inclus (environ ${String(COST[m.g] || 0).replace('.', ',')} % du prix par trade).` : 'Sans frais ni écart : en vrai, les résultats seront moins bons.';
+}
+async function runCompare() {
+  if (busy) return;
+  busy = true; $('cmpGo').disabled = true; $('histGo').disabled = true;
+  const m = mk(cur), rows = [];
+  showErr('histErr', '');
+  $('histStats').innerHTML = ''; $('histList').innerHTML = '';
+  for (const t of TFS) {
+    $('cmp').innerHTML = `<div class="card"><div class="sub">Test de ${esc(m.name)} en ${t} min…${m.src === 'td' ? ' (8 s entre chaque, forfait gratuit)' : ''}</div></div>` + renderCmp(m, rows);
+    try { const {P, last} = await analyse(m, t); rows.push({t, bt: backtest(P, last), span: (P.bars[last].t - P.bars[210].t) / 3600000}); }
+    catch (e) { rows.push({t, err: e.message}); }
+  }
+  $('cmp').innerHTML = renderCmp(m, rows, true);
+  busy = false; $('cmpGo').disabled = false; $('histGo').disabled = false;
+}
+function renderCmp(m, rows, done) {
+  if (!rows.length) return '';
+  const ok = rows.filter(r => r.bt && r.bt.n >= 10);
+  const best = ok.length ? ok.reduce((a, b) => b.bt.totalR > a.bt.totalR ? b : a) : null;
+  const span = h => h >= 48 ? Math.round(h / 24) + ' jours' : Math.round(h) + ' h';
+  const list = rows.map(r => {
+    if (r.err) return `<div class="it"><div><div class="l">${r.t} min</div><div class="sub">${esc(r.err)}</div></div><span class="tag neu">—</span></div>`;
+    const b = r.bt, wr = Math.round(b.winRate * 100), isBest = best && best.t === r.t && b.totalR > 0;
+    return `<div class="it"${isBest ? ' style="box-shadow:0 0 0 2px #2bffa0 inset"' : ''}><div style="flex:1"><div class="l">${r.t} min ${isBest ? '<span class="tag up" style="margin-left:6px">Meilleure</span>' : ''}</div>
+      <div class="sub">${b.n} trades · ${wr} % gagnants · facteur ${Number.isFinite(b.pf) ? b.pf.toFixed(2) : '—'} · ${span(r.span)} testées</div>
+      <div class="bar"><i style="width:${wr}%;background:${b.totalR >= 0 ? 'linear-gradient(90deg,#2bffa0,#00d4ff)' : 'linear-gradient(90deg,#ff3d77,#ff9a3c)'}"></i></div></div>
+      <span class="tag ${b.totalR >= 0 ? 'up' : 'dn'}">${b.totalR >= 0 ? '+' : ''}${b.totalR.toFixed(1)} R</span></div>`;
+  }).join('');
+  const verdict = !done ? '' : best && best.bt.totalR > 0
+    ? `<div class="sub" style="margin-top:8px">Meilleure durée sur cette période : <b>${best.t} min</b>. Moins de 30 trades, c'est encore peu : reteste dans quelques jours pour confirmer.</div>`
+    : `<div class="sub" style="margin-top:8px">Aucune durée n'est gagnante sur cette période pour ce marché avec tes réglages : mieux vaut ne pas le trader avec cette stratégie.</div>`;
+  return `<div class="card"><h2>${esc(m.name + via(m))} : comparaison des durées</h2><div class="sub">${costNote(m)}</div>${verdict}</div><div class="list">${list}</div>`;
+}
 function fillSettings() {
   $('tdkey').value = key;
   $('gemkey').value = gemKey; $('gemmodel').value = gemModel;
   for (const k of ['minScore', 'slM', 'tpM', 'hold', 'volMin']) $(k).value = S[k];
   $('sessMode').value = S.sessMode;
-  for (const k of ['sA', 'sL', 'sN', 'volF']) $(k).classList.toggle('on', !!S[k]);
+  for (const k of ['sA', 'sL', 'sN', 'volF', 'costs']) $(k).classList.toggle('on', !!S[k]);
   $('volX').value = S.volX;
   sessHelp();
   $('mkList').innerHTML = MARKETS.map(m => `<label><input type="checkbox" value="${esc(m.id)}"${enabled.includes(m.id) ? ' checked' : ''}>${esc(m.name)}</label>`).join('');
@@ -735,7 +806,7 @@ function saveSettings() {
   S.slM = num('slM', 0.2, 10); S.tpM = num('tpM', 0.2, 20);
   S.hold = Math.round(num('hold', 1, 200)); S.volMin = num('volMin', 0, 5);
   S.sessMode = $('sessMode').value;
-  for (const k of ['sA', 'sL', 'sN', 'volF']) S[k] = $(k).classList.contains('on');
+  for (const k of ['sA', 'sL', 'sN', 'volF', 'costs']) S[k] = $(k).classList.contains('on');
   S.volX = num('volX', 0, 10);
   key = $('tdkey').value.trim();
   gemKey = $('gemkey').value.trim(); gemModel = $('gemmodel').value.trim();
@@ -806,8 +877,10 @@ async function callGemini(b64, hint) {
 function matchMarket(str) {
   if (!str) return null;
   const s = String(str).toUpperCase().replace(/[^A-Z]/g, '');
-  if (/XAU|GOLD|OR$/.test(s)) return mk('XAU/USD');
-  if (/XAG|SILVER/.test(s)) return mk('XAG/USD');
+  if (/XAU|GOLD/.test(s)) return mk('XAU/USD');
+  if (/NAS|NDX|US100|USTEC|QQQ/.test(s)) return mk('NAS100');
+  if (/US30|DOW|DJI|DJ30|DIA/.test(s)) return mk('US30');
+  if (/OIL|WTI|USO|CRUDE|XTI|CL/.test(s)) return mk('OIL');
   for (const m of MARKETS) {
     const n = m.id.toUpperCase().replace(/[^A-Z]/g, '');
     const base = n.replace(/USDT$/, '');
@@ -881,6 +954,7 @@ document.querySelector('nav').addEventListener('click', e => {
 });
 document.addEventListener('click', e => {
   const c = e.target.closest('.chip');
+  if (c && busy) return;
   if (c) { tf = +c.dataset.tf; store.set('tf', tf); fillTfs(); blankReadings(); setHero('wait', 'Prêt', 'Durée ' + tf + ' min · lance l\'analyse'); lastSig = 0; scheduleAuto(); return; }
   const row = e.target.closest('.it[data-m]');
   if (row) {
@@ -893,12 +967,13 @@ $('market').addEventListener('change', e => { cur = e.target.value; store.set('c
 $('analyze').addEventListener('click', () => runSignal(false));
 $('scanGo').addEventListener('click', runScan);
 $('histGo').addEventListener('click', runHist);
+$('cmpGo').addEventListener('click', runCompare);
 $('saveSet').addEventListener('click', saveSettings);
-for (const k of ['sA', 'sL', 'sN', 'volF']) $(k).addEventListener('click', e => e.currentTarget.classList.toggle('on'));
+for (const k of ['sA', 'sL', 'sN', 'volF', 'costs']) $(k).addEventListener('click', e => e.currentTarget.classList.toggle('on'));
 function sessHelp() {
   const v = $('sessMode').value;
   $('sessManual').style.display = v === 'manuel' ? '' : 'none';
-  $('sessHelp').textContent = v === 'auto' ? 'Crypto : 24 h. Paires JPY, AUD, NZD : Asie + Londres + New York. Or, argent et autres paires : Londres + New York.'
+  $('sessHelp').textContent = v === 'auto' ? 'Crypto : 24 h. Paires JPY, AUD, NZD : Asie + Londres + New York. Or, pétrole et autres paires : Londres + New York. NAS100 et US30 : New York.'
     : v === 'off' ? 'Aucun filtre : attention aux heures calmes, plus de faux signaux.' : 'Active les sessions que tu veux trader.';
 }
 $('sessMode').addEventListener('change', sessHelp);
