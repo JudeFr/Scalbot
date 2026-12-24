@@ -1,6 +1,6 @@
 // Scalp Bot : garde une copie de l'appli pour l'ouvrir même avec un réseau faible.
 // Les prix (Binance, Twelve Data) ne passent jamais par ce cache : ils sont toujours en direct.
-const CACHE = 'scalpbot-v6';
+const CACHE = 'scalpbot-v8';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())
