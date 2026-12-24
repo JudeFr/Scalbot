@@ -1,10 +1,13 @@
 name: Signaux Scalp Bot
 on:
   schedule:
-    - cron: '3 * * * *'
+    - cron: '3,18,33,48 * * * *'
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: signaux
+  cancel-in-progress: false
 jobs:
   signaux:
     runs-on: ubuntu-latest
@@ -18,6 +21,17 @@ jobs:
           TD_KEY: ${{ secrets.TD_KEY }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           BOT_MARKETS: ${{ vars.BOT_MARKETS }}
+          BOT_BE: ${{ vars.BOT_BE }}
+          BOT_BE_AT: ${{ vars.BOT_BE_AT }}
+          BOT_CONF: ${{ vars.BOT_CONF }}
+          BOT_CAPITAL: ${{ vars.BOT_CAPITAL }}
+          BOT_RISK: ${{ vars.BOT_RISK }}
+          BOT_DAILY_LOSS: ${{ vars.BOT_DAILY_LOSS }}
+          BOT_LOT: ${{ vars.BOT_LOT }}
+          BOT_COMPOUND: ${{ vars.BOT_COMPOUND }}
+          BOT_PX_NAS100: ${{ vars.BOT_PX_NAS100 }}
+          BOT_PX_US30: ${{ vars.BOT_PX_US30 }}
+          BOT_CONTRACTS: ${{ vars.BOT_CONTRACTS }}
       - run: |
           git config user.name "scalp-bot"
           git config user.email "scalp-bot@users.noreply.github.com"
